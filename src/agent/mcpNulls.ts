@@ -108,11 +108,17 @@ export interface NullFit {
   refused: boolean;
 }
 
-export function fitNulls(tool: McpTool | undefined, input: Record<string, unknown>): NullFit {
+const declaredInput = (tool: McpTool | undefined): Schema | null => {
   const inputSchema: unknown = tool?.inputSchema;
   const declared = isRecord(inputSchema) ? (inputSchema.jsonSchema ?? inputSchema) : undefined;
 
-  if (!isRecord(declared) || !propertiesOf(declared)) return { input, refused: false };
+  return isRecord(declared) && propertiesOf(declared) ? declared : null;
+};
+
+export function fitNulls(tool: McpTool | undefined, input: Record<string, unknown>): NullFit {
+  const declared = declaredInput(tool);
+
+  if (!declared) return { input, refused: false };
   const fit = fitObject(declared, input, true);
 
   return {
@@ -120,3 +126,39 @@ export function fitNulls(tool: McpTool | undefined, input: Record<string, unknow
     refused: fit.refused || fit.dropped > 0,
   };
 }
+
+function losesId(schema: unknown, value: unknown, isRow: boolean): boolean {
+  if (Array.isArray(value)) {
+    const items = variantsOf(schema).find((variant) => variant.items !== undefined)?.items;
+
+    return value.some((item) => losesId(items, item, true));
+  }
+
+  if (!isRecord(value)) return false;
+  const properties = propertiesOf(objectVariant(schema, value) ?? {});
+
+  if (!properties) return false;
+
+  return (
+    (isRow && value.id !== undefined && !("id" in properties)) ||
+    Object.entries(value).some(([key, child]) => losesId(properties[key], child, false))
+  );
+}
+
+/**
+ * The tools of the Payload MCP plugin before 3.95 take no `id` in a row, so each row they write is
+ * a new one. Payload keeps a value that the person may not change only in a row that it knows.
+ */
+export function dropsRowIds(tool: McpTool | undefined, input: Record<string, unknown>): boolean {
+  const declared = declaredInput(tool);
+
+  return !!declared && losesId(declared, input, false);
+}
+
+/** The refusal of a write that `dropsRowIds` finds, when no Local API can save it. */
+export const rowIdsRefusal = (toolName: string): string =>
+  `Nothing was written: ${toolName} takes no \`id\` in a row, so the write would lose the values in the rows that the person in this chat may not change. Tell them that a developer has to update @payloadcms/plugin-mcp to 3.95 or newer.`;
+
+/** The refusal of a write that empties a field for which the tool takes no `null`. */
+export const emptyFieldRefusal = (toolName: string): string =>
+  `Nothing was written: ${toolName} takes no empty value for a field of this write, and with \`mcpOnly\` there is no other way to save it. Tell the person to empty the field in the admin panel, and send the other changes without it.`;

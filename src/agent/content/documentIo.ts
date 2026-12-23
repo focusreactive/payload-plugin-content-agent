@@ -1,3 +1,4 @@
+import type { PayloadRequest } from "payload";
 import type {
   DocFields,
   DocId,
@@ -8,6 +9,7 @@ import type {
   Where,
 } from "../../borders.js";
 import type { SchemaContext } from "../../types.js";
+import type { UserAccess } from "../access/userAccess.js";
 import type { TurnApprovals } from "../approvals.js";
 import { create } from "./io/create.js";
 import { transports } from "./io/context.js";
@@ -95,8 +97,11 @@ export interface DocumentIO {
   list: (collection: string, opts?: ListOptions) => Promise<ListResult>;
   /** The saved versions of one document or global, the oldest first. */
   history: (target: DocTarget, opts?: HistoryOptions) => Promise<HistoryResult>;
-  /** A refusal text when another person has the document open in the admin, else null. */
-  lockRefusal: (target: DocTarget, id?: DocId) => Promise<string | null>;
+  /**
+   * A refusal text when the person may not update the document, or another person has it open
+   * in the admin. Else null. A write checks both again.
+   */
+  lockRefusal: (target: DocTarget, id?: DocId, locale?: string) => Promise<string | null>;
 }
 
 export interface DocumentIODeps {
@@ -104,15 +109,29 @@ export interface DocumentIODeps {
   schema: SchemaContext;
   payload?: Payload;
   user?: PayloadUser;
+  /** The request of the person, for the access rules and hooks of the site. */
+  req?: PayloadRequest;
   approvals?: TurnApprovals;
+  access?: UserAccess;
+  /** See `Requester`. */
+  siteRights?: boolean;
 }
 
 export function createDocumentIO(deps: DocumentIODeps): DocumentIO {
   const io: IoContext = {
     mcpTools: deps.mcpTools,
     schema: deps.schema,
-    local: deps.payload && deps.user ? { payload: deps.payload, user: deps.user } : null,
+    local:
+      deps.payload && deps.user
+        ? {
+            payload: deps.payload,
+            user: deps.user,
+            req: deps.req,
+            siteRights: deps.siteRights,
+          }
+        : null,
     approvals: deps.approvals,
+    access: deps.access,
   };
 
   return {
@@ -122,6 +141,8 @@ export function createDocumentIO(deps: DocumentIODeps): DocumentIO {
     create: (target, opts) => create(io, target, opts),
     list: (collection, opts) => list(io, collection, opts),
     history: (target, opts) => history(io, target, opts ?? {}),
-    lockRefusal: (target, id) => lockRefusal(io, target, id),
+    lockRefusal: async (target, id, locale) =>
+      (await io.access?.writeRefusal("update", target, { id, locale })) ??
+      lockRefusal(io, target, id),
   };
 }
