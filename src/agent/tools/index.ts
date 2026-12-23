@@ -122,6 +122,7 @@ export interface CreateToolsContext {
   agentInstructions?: AgentInstruction[];
   writeTracker?: { count: number; reports?: number };
   personMessage?: string;
+  timeZone?: string;
   foundUrls?: FoundUrls;
   approvals?: TurnApprovals;
   budget?: TurnBudget;
@@ -253,7 +254,6 @@ export function createTools<McpToolType extends McpTool>(
     conversationId,
     telemetry,
     payload,
-    user,
     moduleTools,
     agentInstructions,
     personMessage,
@@ -272,7 +272,7 @@ export function createTools<McpToolType extends McpTool>(
     mcpTools: wrapped.safeMcpTools,
     schema,
     // Without them the document layer has no Local API to fall back on.
-    ...(options.mcpOnly ? {} : { payload, user, req: context.req }),
+    ...(options.mcpOnly ? {} : { payload, user: context.user, req: context.req }),
     approvals,
     access,
   });
@@ -311,6 +311,7 @@ export function createTools<McpToolType extends McpTool>(
       pendingStore: memory?.pendingBulk,
       probeLink: createLinkProbe(payload?.config?.serverURL),
       personMessage,
+      timeZone: context.timeZone,
       approvals,
       budget: context.budget,
     }),
